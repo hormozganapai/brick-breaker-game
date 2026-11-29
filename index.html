@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>بازی آجرشکن</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(135deg,#10152d,#202c52);color:white;font-family:Tahoma,sans-serif;text-align:center}
+h1{color:#ffcf40;margin:20px 0;text-shadow:0 0 15px #ffcf40}
+.game-info{display:flex;justify-content:center;gap:25px;flex-wrap:wrap;margin:15px;font-size:17px}
+.game-info span{color:#54e6ff;font-weight:bold}
+.game-container{width:95%;max-width:850px;margin:auto}
+canvas{display:block;width:100%;background:#080e20;border:3px solid #54e6ff;border-radius:12px;box-shadow:0 0 25px #1688bb;touch-action:none}
+button{background:linear-gradient(135deg,#ffca28,#ff7043);color:#17213a;border:none;padding:13px 28px;margin:10px 5px;font-size:16px;font-weight:bold;border-radius:12px;cursor:pointer}
+button:hover{transform:scale(1.05)}
+#message{font-size:22px;color:#ffdf59;margin:12px;min-height:30px}
+.controls{margin:15px;color:#d3e2ff;font-size:14px;line-height:2}
+</style>
+</head>
+<body>
+<h1>🎮 بازی آجرشکن</h1>
+<div class="game-info">
+<div>امتیاز: <span id="score">0</span></div>
+<div>مرحله: <span id="level">1</span></div>
+<div>جان: <span id="lives">3</span></div>
+<div>رکورد: <span id="record">0</span></div>
+</div>
+<div class="game-container">
+<canvas id="gameCanvas" width="800" height="500"></canvas>
+</div>
+<div id="message">برای شروع بازی آماده‌ای؟</div>
+<div>
+<button id="startBtn" onclick="startGame()">شروع بازی</button>
+<button onclick="togglePause()">توقف / ادامه</button>
+<button onclick="restartGame()">شروع مجدد</button>
+</div>
+<div class="controls">
+با کلیدهای ← و → یا حرکت ماوس، صفحه را حرکت بده.
+<br>در موبایل نیز می‌توانی با لمس صفحه بازی کنی.
+<br>برای توقف یا ادامه، کلید فاصله (Space) را بزن.
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height;
+const scoreText = document.getElementById("score");
+const levelText = document.getElementById("level");
+const livesText = document.getElementById("lives");
+const recordText = document.getElementById("record");
+const message = document.getElementById("message");
+
+let score = 0, level = 1, lives = 3;
+let running = false, paused = false, gameOver = false;
+let record = Number(localStorage.getItem("brickRecord")) || 0;
+recordText.textContent = record;
+
+let ball = {x: W/2, y: H-65, radius: 9, dx: 4, dy: -4};
+let paddle = {x: W/2-60, y: H-30, width: 120, height: 13, speed: 8};
+
+const brickRows = 5, brickColumns = 10;
+const brickWidth = 68, brickHeight = 22, brickPadding = 9;
+const brickTop = 65, brickLeft = 8;
+const colors = ["#ff5252","#ff9800","#ffeb3b","#4caf50","#29b6f6"];
+let bricks = [];
+let rightPressed = false, leftPressed = false;
+let audioContext;
+
+function createBricks(){
+  bricks = [];
+  for(let r=0;r<brickRows;r++){
+    for(let c=0;c<brickColumns;c++){
+      bricks.push({
+        x:brickLeft+c*(brickWidth+brickPadding),
+        y:brickTop+r*(brickHeight+brickPadding),
+        alive:true,color:colors[r%colors.length]
+      });
+    }
+  }
+}
+
+function resetBall(){
+  ball.x=W/2; ball.y=H-65;
+  ball.dx=4+level*0.4; ball.dy=-(4+level*0.4);
+  paddle.x=W/2-paddle.width/2;
+}
+
+function sound(frequency=500){
+  try{
+    if(!audioContext) audioContext=new (window.AudioContext||window.webkitAudioContext)();
+    if(audioContext.state==="suspended") audioContext.resume();
+    const oscillator=audioContext.createOscillator();
+    const gain=audioContext.createGain();
+    oscillator.frequency.value=frequency;
+    oscillator.type="sine";
+    gain.gain.setValueAtTime(0.06,audioContext.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001,audioContext.currentTime+0.1);
+    oscillator.connect(gain); gain.connect(audioContext.destination);
+    oscillator.start(); oscillator.stop(audioContext.currentTime+0.1);
+  }catch(e){}
+}
+
+function drawBackground(){
+  ctx.fillStyle="#080e20"; ctx.fillRect(0,0,W,H);
+  ctx.fillStyle="#283858";
+  for(let i=0;i<35;i++) ctx.fillRect((i*137)%W,(i*79)%H,2,2);
+}
+function drawBall(){
+  ctx.beginPath(); ctx.arc(ball.x,ball.y,ball.radius,0,Math.PI*2);
+  ctx.fillStyle="#fff"; ctx.shadowBlur=12; ctx.shadowColor="#54e6ff";
+  ctx.fill(); ctx.shadowBlur=0;
+}
+function drawPaddle(){
+  ctx.fillStyle="#54e6ff"; ctx.shadowBlur=10; ctx.shadowColor="#54e6ff";
+  ctx.beginPath(); ctx.roundRect(paddle.x,paddle.y,paddle.width,paddle.height,8);
+  ctx.fill(); ctx.shadowBlur=0;
+}
+function drawBricks(){
+  for(const brick of bricks){
+    if(!brick.alive) continue;
+    ctx.fillStyle=brick.color;
+    ctx.beginPath(); ctx.roundRect(brick.x,brick.y,brickWidth,brickHeight,5);
+    ctx.fill();
+  }
+}
+function movePaddle(dt){
+  const factor=dt*60;
+  if(rightPressed) paddle.x+=paddle.speed*factor;
+  if(leftPressed) paddle.x-=paddle.speed*factor;
+  paddle.x=Math.max(0,Math.min(W-paddle.width,paddle.x));
+}
+function moveBall(dt){
+  const factor=dt*60;
+  ball.x+=ball.dx*factor; ball.y+=ball.dy*factor;
+
+  if(ball.x+ball.radius>=W){
+    ball.x=W-ball.radius; ball.dx=-Math.abs(ball.dx); sound(400);
+  }
+  if(ball.x-ball.radius<=0){
+    ball.x=ball.radius; ball.dx=Math.abs(ball.dx); sound(400);
+  }
+  if(ball.y-ball.radius<=0){
+    ball.y=ball.radius; ball.dy=Math.abs(ball.dy); sound(450);
+  }
+
+  if(ball.dy>0 &&
+     ball.y+ball.radius>=paddle.y &&
+     ball.y-ball.radius<=paddle.y+paddle.height &&
+     ball.x>=paddle.x && ball.x<=paddle.x+paddle.width){
+    const hit=(ball.x-(paddle.x+paddle.width/2))/(paddle.width/2);
+    ball.y=paddle.y-ball.radius;
+    ball.dx=hit*(5+level*0.5);
+    ball.dy=-Math.sqrt(Math.max(12,100-ball.dx*ball.dx))*0.55;
+    sound(650);
+  }
+
+  if(ball.y-ball.radius>H){
+    lives--; livesText.textContent=lives; sound(180);
+    if(lives<=0) endGame(); else resetBall();
+  }
+}
+function checkBricks(){
+  for(const brick of bricks){
+    if(!brick.alive) continue;
+    if(ball.x+ball.radius>brick.x &&
+       ball.x-ball.radius<brick.x+brickWidth &&
+       ball.y+ball.radius>brick.y &&
+       ball.y-ball.radius<brick.y+brickHeight){
+      brick.alive=false; ball.dy*=-1;
+      score+=10; scoreText.textContent=score; sound(800);
+      if(score>record){
+        record=score; recordText.textContent=record;
+        localStorage.setItem("brickRecord",record);
+      }
+      break;
+    }
+  }
+  if(bricks.every(brick=>!brick.alive)) nextLevel();
+}
+function nextLevel(){
+  level++; levelText.textContent=level;
+  paddle.width=Math.max(75,120-level*5);
+  createBricks(); resetBall();
+  message.textContent="🎉 آفرین! به مرحله "+level+" رسیدی!";
+}
+function endGame(){
+  running=false; gameOver=true;
+  message.textContent="😢 بازی تمام شد! امتیاز نهایی: "+score;
+  document.getElementById("startBtn").textContent="شروع دوباره";
+}
+function startGame(){
+  if(gameOver){restartGame();return;}
+  running=true; paused=false; message.textContent="موفق باشی!";
+}
+function togglePause(){
+  if(!running&&!paused) return;
+  paused=!paused;
+  message.textContent=paused?"⏸ بازی متوقف شد":"بازی ادامه دارد";
+}
+function restartGame(){
+  score=0; level=1; lives=3;
+  running=true; paused=false; gameOver=false;
+  paddle.width=120;
+  scoreText.textContent=score; levelText.textContent=level; livesText.textContent=lives;
+  document.getElementById("startBtn").textContent="شروع بازی";
+  message.textContent="بازی شروع شد!";
+  createBricks(); resetBall();
+}
+
+document.addEventListener("keydown",e=>{
+  if(e.key==="ArrowRight"){rightPressed=true;e.preventDefault();}
+  if(e.key==="ArrowLeft"){leftPressed=true;e.preventDefault();}
+  if(e.code==="Space"){
+    e.preventDefault();
+    if(!running&&!gameOver) startGame();
+    else if(running) togglePause();
+  }
+});
+document.addEventListener("keyup",e=>{
+  if(e.key==="ArrowRight") rightPressed=false;
+  if(e.key==="ArrowLeft") leftPressed=false;
+});
+
+canvas.addEventListener("mousemove",e=>{
+  const rect=canvas.getBoundingClientRect();
+  const mouseX=(e.clientX-rect.left)*W/rect.width;
+  paddle.x=Math.max(0,Math.min(W-paddle.width,mouseX-paddle.width/2));
+});
+canvas.addEventListener("touchmove",e=>{
+  e.preventDefault();
+  const rect=canvas.getBoundingClientRect();
+  const touchX=(e.touches[0].clientX-rect.left)*W/rect.width;
+  paddle.x=Math.max(0,Math.min(W-paddle.width,touchX-paddle.width/2));
+},{passive:false});
+
+let lastTime=0;
+function gameLoop(timestamp){
+  const dt=lastTime?Math.min((timestamp-lastTime)/1000,0.033):1/60;
+  lastTime=timestamp;
+
+  if(running&&!paused){
+    movePaddle(dt);
+    moveBall(dt);
+    checkBricks();
+  }
+
+  drawBackground();
+  drawBricks();
+  drawBall();
+  drawPaddle();
+
+  requestAnimationFrame(gameLoop);
+}
+
+createBricks();
+resetBall();
+requestAnimationFrame(gameLoop);
+</script>
+</body>
+</html>
